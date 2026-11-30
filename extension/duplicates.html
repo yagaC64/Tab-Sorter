@@ -6,14 +6,17 @@
   <title>Review duplicate tabs · Tab Sorter</title>
   <link rel="stylesheet" href="popup.css">
   <link rel="stylesheet" href="duplicates.css">
+  <link rel="stylesheet" href="tab-search.css">
 </head>
 <body class="review-page">
   <header><span class="mark" aria-hidden="true">AZ<span>↓</span></span><div><p class="eyebrow">TAB SORTER</p><h1>Keep one. Clear the extras.</h1><p>Review duplicate tabs across all normal windows in this Chrome profile.</p></div></header>
   <main>
+    <section id="tab-finder" aria-label="Find an open tab"></section>
     <section class="review-intro" aria-labelledby="review-heading">
-      <div class="section-heading"><h2 id="review-heading">Find duplicate tabs</h2><span class="tag">Exact web addresses</span></div>
+      <div class="section-heading"><h2 id="review-heading">Find duplicate tabs</h2><span class="tag">Exact + GitHub</span></div>
       <p>Extra copies are selected by default. Uncheck any you want to keep. Pinned tabs, shared groups, and split-view tabs stay open.</p>
-      <p class="hint">Addresses must match completely, including query strings and anything after #. Loading tabs and non-web pages are excluded. Review any unsaved work before closing.</p>
+      <p class="hint">GitHub issue and pull-request pages combine plain links and #issuecomment links: keep the plain page, or the highest comment number if no plain page is open. Query strings remain distinct. All other addresses must match completely, including anything after #.</p>
+      <p class="hint">Loading tabs and non-web pages are excluded from duplicate review. Review any unsaved work before closing.</p>
       <div class="review-toolbar">
         <label class="check"><input id="select-all" type="checkbox" disabled> Select all available</label>
         <button id="rescan" class="secondary" type="button">Scan again</button>

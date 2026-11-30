@@ -1,8 +1,11 @@
+import { createTabSearch } from './tab-search.js';
+
 const $ = id => document.getElementById(id);
 const source = new URLSearchParams(location.search);
 const parseId = key => /^\d+$/.test(source.get(key) || '') ? Number(source.get(key)) : undefined;
 let review;
 let busy = false;
+const finder = createTabSearch($('tab-finder'));
 
 function errorMessage(message = '') {
   $('review-error').textContent = message;
@@ -24,6 +27,7 @@ function updateSelection() {
   $('selection-count').textContent = `${selected} ${selected === 1 ? 'tab' : 'tabs'} selected`;
   for (const input of inputs) input.disabled = busy || !review;
   $('rescan').disabled = busy;
+  finder.setBusy(busy);
 }
 
 function tabRow(tab, selectable) {
@@ -42,19 +46,20 @@ function tabRow(tab, selectable) {
   }
   const info = document.createElement('span'); info.className = 'duplicate-info';
   const title = document.createElement('span'); title.className = 'duplicate-title'; title.textContent = tab.title || tab.url;
+  const url = document.createElement('span'); url.className = 'duplicate-tab-url'; url.textContent = tab.url;
   const meta = document.createElement('span'); meta.className = 'duplicate-meta';
   meta.textContent = [tab.windowLabel, `Tab ${tab.index + 1}`, tab.active ? 'Active' : '', selectable ? 'Extra copy' : tab.reason || 'Kept copy'].filter(Boolean).join(' · ');
-  info.append(title, meta); row.append(info); return row;
+  info.append(title, url, meta); row.append(info); return row;
 }
 
 function render(groups) {
   $('duplicate-groups').replaceChildren();
   const count = groups.reduce((sum, group) => sum + group.candidates.length, 0);
-  $('scan-summary').textContent = `${count} extra ${count === 1 ? 'tab' : 'tabs'} available to close across ${groups.length} duplicate ${groups.length === 1 ? 'address' : 'addresses'}.`;
+  $('scan-summary').textContent = `${count} extra ${count === 1 ? 'tab' : 'tabs'} available to close across ${groups.length} duplicate ${groups.length === 1 ? 'group' : 'groups'}.`;
   if (!groups.length) {
     const empty = document.createElement('div'); empty.className = 'empty-state';
     const heading = document.createElement('h2'); heading.textContent = 'No duplicate web tabs found';
-    const description = document.createElement('p'); description.textContent = 'Each scanned web address has one open copy. Scan again after your tabs finish loading.';
+    const description = document.createElement('p'); description.textContent = 'No matching web addresses or GitHub comment links were found. Scan again after your tabs finish loading.';
     empty.append(heading, description); $('duplicate-groups').append(empty);
   }
   for (const group of groups) {
@@ -62,7 +67,9 @@ function render(groups) {
     const heading = document.createElement('div'); heading.className = 'duplicate-heading';
     const title = document.createElement('h3'); title.textContent = group.keeper.title || group.url;
     const url = document.createElement('p'); url.className = 'duplicate-url'; url.textContent = group.url;
-    heading.append(title, url); card.append(heading, tabRow(group.keeper, false));
+    const policy = document.createElement('p'); policy.className = 'duplicate-policy';
+    policy.textContent = group.matchType === 'github-thread' ? 'GitHub issue / PR · Plain page first, otherwise highest comment number. Protected tabs also stay open.' : 'Exact address · Query strings and fragments match completely.';
+    heading.append(title, url, policy); card.append(heading, tabRow(group.keeper, false));
     for (const tab of group.protectedTabs) card.append(tabRow(tab, false));
     for (const tab of group.candidates) card.append(tabRow(tab, true));
     $('duplicate-groups').append(card);
@@ -85,6 +92,7 @@ async function scan() {
     errorMessage(error.message || String(error));
   } finally {
     busy = false; $('duplicate-groups').setAttribute('aria-busy', 'false'); updateSelection();
+    await finder.refresh();
   }
 }
 
@@ -119,6 +127,7 @@ $('close-selected').onclick = async () => {
     review = undefined; busy = false; updateSelection();
     $('scan-summary').textContent = 'Review finished. Scan again to check the remaining tabs.';
     $('close-result').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    await finder.refresh();
   }
 };
 
