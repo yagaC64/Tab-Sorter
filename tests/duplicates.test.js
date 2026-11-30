@@ -253,3 +253,146 @@ test('concurrent closes and scans cannot overlap the active close operation', as
   assert.deepEqual(state.removed, [2]);
   assert.equal((await controller.scan(1)).groups[0].keeper.id, 1);
 });
+
+const GITHUB_ISSUE = 'https://github.com/example/project/issues/1203';
+const commentUrl = id => `${GITHUB_ISSUE}#issuecomment-${id}`;
+
+test('GitHub issue comment variants group together and keep the plain page despite active or protected comments', () => {
+  const result = findDuplicateGroups([window(1, [
+    tab(1, { url: commentUrl('7281717894'), active: true }),
+    tab(2, { url: commentUrl('7132602325'), pinned: true }),
+    tab(3, { url: GITHUB_ISSUE }),
+    tab(4, { url: GITHUB_ISSUE }),
+  ])], [], 1, 1);
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].candidates.map(item => item.id), [1, 4]);
+  assert.equal(result[0].matchType, 'github-thread');
+  assert.equal(result[0].url, GITHUB_ISSUE);
+  assert.equal(result[0].keeper.id, 3);
+  assert.match(result[0].keeper.reason, /Plain GitHub/);
+  assert.deepEqual(result[0].protectedTabs.map(item => item.id), [2]);
+  assert.equal(result[0].candidates[0].url, commentUrl('7281717894'), 'full reviewed URL remains intact');
+});
+
+test('without a plain page GitHub keeps the highest comment ID with precision beyond Number and existing tie-breaks', () => {
+  const latest = '9007199254740993';
+  const older = '9007199254740992';
+  const windows = [window(1, [
+    tab(1, { url: commentUrl(older), pinned: true }),
+    tab(2, { url: commentUrl(latest) }),
+    tab(3, { url: commentUrl(latest) }),
+    tab(4, { url: commentUrl('9'), active: true }),
+  ])];
+  const result = findDuplicateGroups(windows, [], 1, 3)[0];
+  assert.equal(result.keeper.id, 3);
+  assert.deepEqual(result.protectedTabs.map(item => item.id), [1]);
+  assert.deepEqual(result.candidates.map(item => item.id), [2, 4]);
+  assert.match(result.keeper.reason, /Highest comment ID/);
+  assert.doesNotThrow(() => JSON.stringify(result), 'session data must contain no BigInt');
+  windows[0].tabs[1].pinned = true;
+  assert.equal(findDuplicateGroups(windows, [], 1, 3)[0].keeper.id, 2, 'same-comment protection wins a tie');
+});
+
+test('GitHub PRs and optional trailing slash use the same bounded comment rule', () => {
+  const base = 'https://github.com/example/project/pull/1203';
+  const result = findDuplicateGroups([window(1, [
+    tab(1, { url: `${base}/#issuecomment-10` }),
+    tab(2, { url: `${base}#issuecomment-20` }),
+    tab(3, { url: `${base}/` }),
+  ])])[0];
+  assert.equal(result.url, base);
+  assert.equal(result.keeper.id, 3);
+  assert.deepEqual(result.candidates.map(item => item.id), [1, 2]);
+});
+
+test('GitHub exception preserves queries, repository and issue identities, routes, protocols, and unsupported anchors', () => {
+  const distinct = [
+    GITHUB_ISSUE, `${GITHUB_ISSUE}?`, `${GITHUB_ISSUE}?view=all`, `${GITHUB_ISSUE}?view=other`,
+    `${GITHUB_ISSUE}?a=1&b=2`, `${GITHUB_ISSUE}?b=2&a=1`,
+    'https://github.com/example/other/issues/1203', 'https://github.com/other/project/issues/1203',
+    'https://github.com/example/project/issues/1204', 'https://github.com/example/project/pull/1203',
+    `${GITHUB_ISSUE}#discussion_r123`, `${GITHUB_ISSUE}#issuecomment-invalid`,
+    `${GITHUB_ISSUE}#issuecomment-0`, `${GITHUB_ISSUE}#section`,
+    'https://github.com/example/project/pull/1203/files#issuecomment-123',
+    'https://github.com.evil.example/example/project/issues/1203#issuecomment-123',
+    'https://enterprise.example/example/project/issues/1203#issuecomment-123',
+    'http://github.com/example/project/issues/1203#issuecomment-123',
+    'https://github.com:444/example/project/issues/1203#issuecomment-123',
+    'https://user@github.com/example/project/issues/1203#issuecomment-123',
+  ];
+  assert.deepEqual(findDuplicateGroups([window(1, distinct.map((url, i) => tab(i + 1, { url })))]), []);
+  const query = `${GITHUB_ISSUE}?view=all`;
+  const groups = findDuplicateGroups([window(1, [
+    tab(1, { url: query }), tab(2, { url: `${query}#issuecomment-123` }),
+    tab(3, { url: `${GITHUB_ISSUE}?view=other#issuecomment-123` }),
+    tab(4, { url: `${GITHUB_ISSUE}#section` }), tab(5, { url: `${GITHUB_ISSUE}#section` }),
+  ])]);
+  assert.equal(groups.length, 2);
+  const issue = groups.find(group => group.url === query);
+  assert.equal(issue.keeper.id, 1);
+  assert.deepEqual(issue.candidates.map(item => item.id), [2]);
+  const exact = groups.find(group => group.url.endsWith('#section'));
+  assert.equal(exact.matchType, 'exact');
+  assert.deepEqual(exact.candidates.map(item => item.id), [5]);
+});
+
+test('GitHub keeps every protected comment while plain keeper remains and excludes loading candidates', () => {
+  const group = findDuplicateGroups([window(1, [
+    tab(1, { url: GITHUB_ISSUE }),
+    tab(2, { url: commentUrl('1'), pinned: true }),
+    tab(3, { url: commentUrl('2'), groupId: 7 }),
+    tab(4, { url: commentUrl('3'), splitViewId: 0 }),
+    tab(5, { url: commentUrl('4'), groupId: 9 }),
+    tab(6, { url: commentUrl('5'), status: 'loading' }),
+    tab(7, { url: commentUrl('6'), pendingUrl: GITHUB_ISSUE }),
+  ])], [{ id: 7, shared: true }])[0];
+  assert.equal(group.keeper.id, 1);
+  assert.deepEqual(group.protectedTabs.map(item => item.id), [2, 3, 4, 5]);
+  assert.deepEqual(group.candidates, []);
+});
+
+test('GitHub controller closes only selected comment extras after a worker restart and keeps the plain URL', async () => {
+  const { controller, api, state } = fixture({ windows: [window(1, [
+    tab(1, { url: GITHUB_ISSUE }), tab(2, { url: commentUrl('1') }), tab(3, { url: commentUrl('2') }),
+  ])] });
+  const scan = await controller.scan(1);
+  const restarted = createDuplicateController(api);
+  assert.deepEqual(await restarted.close(scan.scanId, [2]), { closed: [2], skipped: [], failed: [] });
+  assert.deepEqual(state.windows[0].tabs.map(item => item.id), [1, 3]);
+  assert.equal(state.windows[0].tabs[0].url, GITHUB_ISSUE);
+});
+
+test('navigation to another comment in the same GitHub thread still invalidates a reviewed candidate or keeper', async () => {
+  for (const changedId of [1, 2]) {
+    const { controller, state } = fixture({ windows: [window(1, [
+      tab(1, { url: commentUrl('30') }), tab(2, { url: commentUrl('10') }), tab(3, { url: commentUrl('20') }),
+    ])] });
+    const scan = await controller.scan(1);
+    state.windows[0].tabs.find(item => item.id === changedId).url = commentUrl('40');
+    const result = await controller.close(scan.scanId, [2, 3]);
+    assert.deepEqual(result.closed, changedId === 1 ? [] : [3]);
+    assert.deepEqual(result.skipped.map(item => item.id), changedId === 1 ? [2, 3] : [2]);
+    assert.ok(state.windows[0].tabs.some(item => item.id === changedId));
+  }
+});
+
+test('selected active GitHub extras close last so their neighbor activation cannot skip another selected extra', async () => {
+  const { controller, state } = fixture({
+    windows: [window(1, [
+      tab(1, { url: commentUrl('1'), active: true }),
+      tab(2, { url: commentUrl('2') }), tab(3, { url: GITHUB_ISSUE }),
+    ])],
+    remove: (state, id) => {
+      const tabs = state.windows[0].tabs;
+      const removed = tabs.find(item => item.id === id);
+      if (removed.active) {
+        const successor = tabs.find(item => item.index > removed.index && item.id !== id);
+        if (successor) successor.active = true;
+      }
+    },
+  });
+  const scan = await controller.scan(1);
+  const result = await controller.close(scan.scanId, [1, 2]);
+  assert.deepEqual(result, { closed: [2, 1], skipped: [], failed: [] });
+  assert.deepEqual(state.windows[0].tabs.map(item => item.id), [3]);
+});

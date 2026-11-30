@@ -32,7 +32,25 @@ function groupId(tab) {
   return tab.groupId ?? -1;
 }
 
-/** Exact URLs only: query parameters and fragments identify different pages. */
+function githubThread(url) {
+  const parsed = new URL(url);
+  if (parsed.origin !== 'https://github.com' || parsed.username || parsed.password) return null;
+  const path = parsed.pathname.match(/^(\/[^/]+\/[^/]+\/(?:issues|pull)\/[1-9]\d*)\/?$/);
+  const comment = parsed.hash.match(/^#issuecomment-([1-9]\d*)$/);
+  if (!path || (parsed.hash && !comment)) return null;
+  const beforeHash = parsed.href.split('#', 1)[0];
+  const query = beforeHash.includes('?') ? beforeHash.slice(beforeHash.indexOf('?')) : '';
+  return { url: `${parsed.origin}${path[1]}${query}`, commentId: comment?.[1] || null };
+}
+
+function preferredCopy(tabs, preferred, preferredTabId) {
+  return tabs.find(tab => tab.reason) ||
+    tabs.find(tab => tab.id === preferredTabId && tab.windowId === preferred?.id) ||
+    tabs.find(tab => tab.active && tab.windowId === preferred?.id) ||
+    tabs.find(tab => tab.active) || tabs[0];
+}
+
+/** Exact URLs, plus plain GitHub issue/PR pages and their issuecomment links. */
 export function findDuplicateGroups(windows, groups = [], preferredWindowId, preferredTabId) {
   const eligibleWindows = normalWindows(windows);
   const preferred = eligibleWindows.find(window => window.id === preferredWindowId) || eligibleWindows.find(window => window.focused);
@@ -42,30 +60,43 @@ export function findDuplicateGroups(windows, groups = [], preferredWindowId, pre
     for (const tab of [...(window.tabs || [])].sort((a, b) => a.index - b.index || a.id - b.id)) {
       const url = stableWebUrl(tab);
       if (!url) continue;
+      const thread = githubThread(url);
       const entry = {
         id: tab.id, title: tab.title || url, url,
         windowId: window.id, windowLabel: `Window ${index + 1}`, index: tab.index,
         groupId: groupId(tab), active: Boolean(tab.active), reason: protectionReason(tab, groupMap),
       };
-      if (!byUrl.has(url)) byUrl.set(url, []);
-      byUrl.get(url).push(entry);
+      const key = thread ? `github:${thread.url}` : `exact:${url}`;
+      if (!byUrl.has(key)) byUrl.set(key, { url: thread?.url || url, matchType: thread ? 'github-thread' : 'exact', tabs: [] });
+      byUrl.get(key).tabs.push(entry);
     }
   });
   const duplicates = [];
-  for (const [url, tabs] of byUrl) {
+  for (const { url, matchType, tabs } of byUrl.values()) {
     if (tabs.length < 2) continue;
     const protectedTabs = tabs.filter(tab => tab.reason);
-    const keeper = protectedTabs[0] ||
-      tabs.find(tab => tab.id === preferredTabId && tab.windowId === preferred?.id) ||
-      tabs.find(tab => tab.active && tab.windowId === preferred?.id) ||
-      tabs.find(tab => tab.active) || tabs[0];
+    let keeperPool = tabs;
+    let githubReason = '';
+    if (matchType === 'github-thread') {
+      const comments = tabs.map(tab => ({ tab, commentId: githubThread(tab.url).commentId }));
+      const plain = comments.filter(item => item.commentId === null);
+      if (plain.length) {
+        keeperPool = plain.map(item => item.tab);
+        githubReason = 'Plain GitHub issue/PR page';
+      } else {
+        const highest = comments.reduce((max, item) => BigInt(item.commentId) > max ? BigInt(item.commentId) : max, 0n);
+        keeperPool = comments.filter(item => BigInt(item.commentId) === highest).map(item => item.tab);
+        githubReason = 'Highest comment ID in the open links';
+      }
+    }
+    const keeper = preferredCopy(keeperPool, preferred, preferredTabId);
     if (!keeper.reason) {
-      keeper.reason = keeper.id === preferredTabId && keeper.windowId === preferred?.id ? 'Original active tab' :
+      keeper.reason = githubReason || (keeper.id === preferredTabId && keeper.windowId === preferred?.id ? 'Original active tab' :
         keeper.active && keeper.windowId === preferred?.id ? 'Active tab in this window' :
-        keeper.active ? 'Active tab' : 'First tab';
+        keeper.active ? 'Active tab' : 'First tab');
     }
     duplicates.push({
-      url, keeper,
+      url, matchType, keeper,
       protectedTabs: protectedTabs.filter(tab => tab !== keeper),
       candidates: tabs.filter(tab => tab !== keeper && !protectedTabs.includes(tab)),
     });
@@ -128,7 +159,9 @@ export function createDuplicateController(api) {
       await api.storage.session.remove(SCAN_KEY);
       const result = { closed: [], skipped: [], failed: [] };
       const changedKeepers = new Set();
-      for (const id of tabIds) {
+      // Closing an active tab can activate its neighbor; remove originally inactive selections first.
+      const orderedIds = [...tabIds].sort((a, b) => Number(offered.get(a).candidate.active) - Number(offered.get(b).candidate.active));
+      for (const id of orderedIds) {
         const { candidate, keeper } = offered.get(id);
         if (changedKeepers.has(keeper.id)) {
           result.skipped.push({ id, reason: 'The kept copy changed or closed. Refresh the list.' });

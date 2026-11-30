@@ -53,13 +53,21 @@ Review unsaved work before closing. Only the latest tab-management review is val
 
 ## Review duplicate tabs
 
-In the popup, choose **Review duplicate tabs** to open a full review page. It scans normal windows in the current Chrome profile, excluding incognito windows, loading tabs, and non-web pages. Only exact HTTP/HTTPS addresses match: query strings and fragments after `#` remain significant.
+In the popup, choose **Review duplicate tabs** to open a full review page. It scans normal windows in the current Chrome profile, excluding incognito windows, loading tabs, and non-web pages. Exact HTTP/HTTPS address matching remains the default, with a GitHub issue/PR exception below.
 
 - Each duplicate address shows a kept copy and any available extras. Pinned tabs, shared-group members, and split-view tabs are always kept. When no protected copy exists, Tab Sorter prefers the originally active tab, then another active copy, then the first copy.
+- **GitHub exception:** plain `https://github.com/<owner>/<repo>/issues/<number>` or `/pull/<number>` pages and their `#issuecomment-N` links form one group. Keep the plain page when present; otherwise keep the highest numeric comment ID among the open links. This locally ranks comment links without reading GitHub timestamps or page contents. Protected copies also stay open, even when a plain page is the main keeper.
+- Different repositories, issue/PR numbers, query strings, other anchors, and subpages such as `/files` remain distinct. Non-GitHub URLs still require an exact match, including query strings and fragments. Every row shows its full address so comment links remain distinguishable.
 - Available extras are checked by default. Uncheck individual tabs to keep them, or use **Select all available** to toggle the whole selection. Only the explicit **Close selected tabs** action closes tabs; scanning and sorting never close duplicates.
 - Each selected tab and its original kept copy are checked again immediately before closing. Tabs that navigate, move, change groups, become protected, or become active after the scan are skipped. If the kept copy changes or disappears, its extras are skipped. Results distinguish confirmed closures, skipped tabs, and failures.
 
 Matching addresses do not establish identical unsaved page state; review your work before closing. Chrome changes cannot be checked and closed atomically, so let the tabs settle while the action runs. Only the latest review in the profile is valid, and it expires after 15 minutes. After any close action, choose **Scan again** for a fresh review before closing more tabs.
+
+### Find a tab before cleanup
+
+At the top of the duplicate review page, **Find an open tab** searches titles and full links across normal windows in this profile. Enter an issue number such as `1203`, a repository name, or several keywords; every keyword must match the title or address. GitHub matches appear first, followed by **Other sites**. Results retain full comment links and show the window and tab position.
+
+Choose **Go to tab** to activate an existing result and focus its window without navigating, opening a copy, or reordering tabs. Search and **Refresh results** leave duplicate selections unchanged. Changed, moved, loading, or closed results require a refresh. After inspecting a tab, choose **Scan again** before closing extras. Search also includes stable internal and local-file tabs; incognito, loading tabs, and Tab Sorter pages are omitted.
 
 ## Save a Markdown snapshot
 
@@ -109,6 +117,7 @@ The optional browser smoke tests use Playwright with its Chromium browser instal
 node tests/browser-smoke.mjs
 node tests/duplicates-browser-smoke.mjs
 node tests/tabs-browser-smoke.mjs
+node tests/github-search-browser-smoke.mjs
 ```
 
 If Playwright is installed outside this project, point to its module entrypoint:
@@ -117,6 +126,7 @@ If Playwright is installed outside this project, point to its module entrypoint:
 PLAYWRIGHT_MODULE="<absolute-path-to-playwright>/index.mjs" node tests/browser-smoke.mjs
 PLAYWRIGHT_MODULE="<absolute-path-to-playwright>/index.mjs" node tests/duplicates-browser-smoke.mjs
 PLAYWRIGHT_MODULE="<absolute-path-to-playwright>/index.mjs" node tests/tabs-browser-smoke.mjs
+PLAYWRIGHT_MODULE="<absolute-path-to-playwright>/index.mjs" node tests/github-search-browser-smoke.mjs
 ```
 
 Tests using a mocked editor launch establish the save/message contract; actual editor display requires separate GUI verification. After editing extension files, reload the extension at `chrome://extensions`. After changing native-helper files, rerun the helper installer.

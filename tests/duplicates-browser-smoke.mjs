@@ -50,7 +50,7 @@ try {
   const pin = await fixture('https://mail.google.com/mail/u/0/', 'Inbox · pinned', true);
   const mailExtra = await fixture(pin.url, 'Inbox · extra');
   const query = await fixture(`${issueUrl}?view=all`, 'Issue 12 · query variation');
-  const fragment = await fixture(`${issueUrl}#issuecomment-123`, 'Issue 12 · comment link');
+  const fragment = await fixture(`${issueUrl}#event-123`, 'Issue 12 · unrelated anchor');
   const unique = await fixture('https://example.com/notes', 'Unique notes');
   const other = await worker.evaluate(async id => {
     const window = await chrome.windows.create({ tabId: id, focused: false });
